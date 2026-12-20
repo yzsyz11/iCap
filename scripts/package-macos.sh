@@ -84,8 +84,9 @@ SIGN_IDENTITY="${CODESIGN_IDENTITY:-}"
 if [[ -z "$SIGN_IDENTITY" ]]; then
   if security find-identity -p codesigning 2>/dev/null | grep -q "$STABLE_IDENTITY"; then
     SIGN_IDENTITY="$STABLE_IDENTITY"
-    # 构建前解锁专用 keychain，避免 codesign 拿不到私钥
-    [[ -f "$STABLE_KEYCHAIN" ]] && security unlock-keychain -p "intentcapture-local" "$STABLE_KEYCHAIN" >/dev/null 2>&1 || true
+    if [[ -f "$STABLE_KEYCHAIN" ]]; then
+      security unlock-keychain "$STABLE_KEYCHAIN"
+    fi
   else
     SIGN_IDENTITY="-"
     echo "未找到稳定签名身份，回退 ad-hoc。建议先运行 scripts/create-signing-identity.sh 根治权限失效。" >&2

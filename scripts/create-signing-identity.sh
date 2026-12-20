@@ -8,7 +8,7 @@ set -euo pipefail
 # 用一张固定不变的签名身份，Designated Requirement 跨版本保持一致，授权就能保留。
 #
 # 设计要点：
-# - 用独立 keychain（intentcapture-signing），不碰 login keychain 密码，全程非交互。
+# - 用独立 keychain（intentcapture-signing），不碰 login keychain 密码，新建时交互设置独立口令。
 # - set-key-partition-list 预授权 codesign 访问私钥，构建时不弹“允许使用密钥”对话框。
 # - 幂等：身份已存在则直接复用退出。
 #
@@ -17,7 +17,6 @@ set -euo pipefail
 IDENTITY_CN="IntentCapture Local Signing"
 KEYCHAIN_NAME="intentcapture-signing.keychain"
 KEYCHAIN_PATH="$HOME/Library/Keychains/${KEYCHAIN_NAME}-db"
-KEYCHAIN_PW="intentcapture-local"   # 本机自用固定口令，非机密；仅解锁这张专用 keychain
 
 # 已存在则复用（幂等）
 if security find-identity -v -p codesigning 2>/dev/null | grep -q "$IDENTITY_CN"; then
@@ -27,6 +26,18 @@ fi
 
 command -v openssl >/dev/null 2>&1 || { echo "缺少 openssl" >&2; exit 1; }
 
+if [[ -e "$KEYCHAIN_PATH" ]]; then
+  echo "签名钥匙串已存在，请先在钥匙串访问中检查或解锁，未覆盖现有文件。" >&2
+  exit 1
+fi
+set +x
+umask 077
+read -r -s -p "为本机签名钥匙串设置独立口令：" KEYCHAIN_PW </dev/tty
+echo
+read -r -s -p "再次输入：" confirmation </dev/tty
+echo
+[[ -n "$KEYCHAIN_PW" && "$confirmation" == "$KEYCHAIN_PW" ]] || exit 1
+unset confirmation
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
@@ -49,10 +60,9 @@ openssl req -x509 -newkey rsa:2048 -nodes \
   -days 3650 -config "$WORK/openssl.cnf" >/dev/null 2>&1
 
 openssl pkcs12 -export -legacy -inkey "$WORK/key.pem" -in "$WORK/cert.pem" \
-  -out "$WORK/identity.p12" -passout "pass:$KEYCHAIN_PW" -name "$IDENTITY_CN" >/dev/null 2>&1
+  -out "$WORK/identity.p12" -passout stdin -name "$IDENTITY_CN" <<<"$KEYCHAIN_PW" >/dev/null 2>&1
 
-# 2. 独立 keychain（重建以保证干净）
-security delete-keychain "$KEYCHAIN_NAME" 2>/dev/null || true
+# 2. 独立 keychain（仅新建）
 security create-keychain -p "$KEYCHAIN_PW" "$KEYCHAIN_NAME"
 security set-keychain-settings "$KEYCHAIN_PATH"          # 去掉自动锁 / 超时
 security unlock-keychain -p "$KEYCHAIN_PW" "$KEYCHAIN_PATH"
@@ -61,6 +71,8 @@ security unlock-keychain -p "$KEYCHAIN_PW" "$KEYCHAIN_PATH"
 security import "$WORK/identity.p12" -k "$KEYCHAIN_PATH" -P "$KEYCHAIN_PW" \
   -T /usr/bin/codesign -T /usr/bin/security
 security set-key-partition-list -S apple-tool:,apple:,unsigned: -s -k "$KEYCHAIN_PW" "$KEYCHAIN_PATH" >/dev/null
+
+unset KEYCHAIN_PW
 
 # 4. 加入用户 keychain 搜索列表，让 codesign / find-identity 找得到
 EXISTING="$(security list-keychains -d user | sed -e 's/^[[:space:]]*//' -e 's/"//g')"

@@ -137,7 +137,7 @@ bash scripts/package-macos.sh     # 编译构建 iCap.app 与 release/iCap-mac-a
 bash scripts/check-package.sh     # 校验应用结构、签名与 DMG 完整性
 ```
 
-如需在跨版本开发时保留 TCC 系统权限，可先在本机创建稳定自签身份：
+如需在跨版本开发时保留 TCC 系统权限，可先在本机创建稳定自签身份。新建时请使用独立口令并妥善保管。曾用旧脚本创建签名钥匙串的用户，请在「钥匙串访问」中更换该专用钥匙串的口令。
 
 ```bash
 bash scripts/create-signing-identity.sh
