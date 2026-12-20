@@ -15,7 +15,10 @@ final class ClipboardDockWindow: NSPanel {
     /// 此时用这个更早、更可靠的记录。由 MouseEventMonitor 在中键按下时写入。
     static var lastForegroundApp: NSRunningApplication?
     /// 仅在「真·选中条目」时置真，避免点外部关闭也触发回填。
-    var pasteRequested = false
+    private var requestedChangeCount: Int?
+    var pasteRequested = false {
+        didSet { requestedChangeCount = pasteRequested ? NSPasteboard.general.changeCount : nil }
+    }
 
     init(store: ClipboardHistoryStore) {
         self.store = store
@@ -70,6 +73,7 @@ final class ClipboardDockWindow: NSPanel {
         }
         pasteRequested = false
         positionAboveDock()
+        dockView.shortcutLabel = AppSettings.shared.clipboardDockHotkey.displayText
         dockView.resetKeyboardFocus()
         dockView.reload()
         makeKeyAndOrderFront(nil)
@@ -99,22 +103,25 @@ final class ClipboardDockWindow: NSPanel {
         closeEditor()
         stopDismissMonitors()
         orderOut(nil)
-        if pasteRequested {
+        if let changeCount = requestedChangeCount {
             pasteRequested = false
-            pasteIntoPreviousAppIfEnabled()
+            pasteIntoPreviousAppIfEnabled(changeCount: changeCount)
         }
     }
 
     /// 选中条目后：若前台 App 当前聚焦的是可编辑输入框，直接合成 ⌘V 填入；否则维持「仅复制」。
-    private func pasteIntoPreviousAppIfEnabled() {
-        guard AppSettings.shared.clipboardPasteIntoField else { return }
+    private func pasteIntoPreviousAppIfEnabled(changeCount: Int) {
+        guard AppSettings.shared.clipboardPasteIntoField, NSPasteboard.general.changeCount == changeCount else { return }
         guard let app = previousApp,
               app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
         // 关键：先把原前台 App 重新激活拿回焦点，等焦点稳定后再判定 + 合成粘贴。
         // 否则 Dock 刚收起时焦点元素可能读到空，被误判为「非输入框」而降级只复制。
         app.activate(options: [.activateIgnoringOtherApps])
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
-            guard Self.focusedElementIsEditable(pid: app.processIdentifier) else { return }
+            // 在动画或切回应用期间，用户可能已经换了窗口或复制了新内容。
+            guard Self.focusedElementIsEditable(pid: app.processIdentifier),
+                  NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier,
+                  NSPasteboard.general.changeCount == changeCount else { return }
             Self.synthesizePaste()
         }
     }
@@ -255,7 +262,7 @@ final class ClipboardDockView: NSView, NSSearchFieldDelegate {
     private let scrollView = HorizontalWheelScrollView()
     private let stripView = ClipboardCardStripView()
     private let title = NSTextField(labelWithString: "剪贴板拓展坞")
-    private let subtitle = NSTextField(labelWithString: ClipboardDockView.browseHint)
+    private let subtitle = NSTextField(labelWithString: "")
     private let emptyLabel = NSTextField(labelWithString: "复制文字、截图或色值后，会出现在这里")
     private let searchButton = DockSymbolButton(symbolName: "magnifyingglass", tooltip: "搜索")
     private let settingsButton = DockSymbolButton(symbolName: "gearshape", tooltip: "设置")
@@ -279,7 +286,11 @@ final class ClipboardDockView: NSView, NSSearchFieldDelegate {
     private var activeKindFilter: ClipboardHistoryKind?
     private var displayedItems: [ClipboardHistoryItem] = []
     private var focusedIndex: Int?
-    private static let browseHint = "⌘D 呼出 · ↑↓ 选择 · ↵ 复制 · 1-9 直选"
+    var shortcutLabel = ""
+    private var browseHint: String {
+        let prefix = shortcutLabel.isEmpty ? "" : "\(shortcutLabel) 呼出 · "
+        return prefix + "← → 选择 · ↵ 复制 · 1–9 直选"
+    }
     private var dockWindow: ClipboardDockWindow? { window as? ClipboardDockWindow }
     private var scrollGeneration = 0
 
@@ -297,10 +308,11 @@ final class ClipboardDockView: NSView, NSSearchFieldDelegate {
 
     func reload() {
         let items = filteredItems()
+        // 刷新或置顶时，回车仍应作用于之前选中的条目。
+        focusedIndex = ClipboardDockSelectionState.restoredIndex(
+            focusedIndex, before: displayedItems.map(\.id), after: items.map(\.id)
+        )
         displayedItems = items
-        if let idx = focusedIndex {
-            focusedIndex = items.isEmpty ? nil : min(idx, items.count - 1)
-        }
         stripView.configure(
             items: items,
             store: store,
@@ -330,6 +342,9 @@ final class ClipboardDockView: NSView, NSSearchFieldDelegate {
     // 浏览态下的键盘导航；搜索框聚焦时不拦截（交给输入框）。返回是否已处理。
     func handleKeyNavigation(_ event: NSEvent) -> Bool {
         if window?.firstResponder is NSText { return false }
+        guard event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty else {
+            return false
+        }
         switch Int(event.keyCode) {
         case kVK_LeftArrow, kVK_UpArrow:
             moveKeyboardFocus(by: -1)
@@ -649,7 +664,7 @@ final class ClipboardDockView: NSView, NSSearchFieldDelegate {
         refreshHeaderChrome()
         confirmDeleteButton.title = "删除（\(selectionState.selectedIDs.count)）"
         confirmDeleteButton.isEnabled = !selectionState.selectedIDs.isEmpty
-        subtitle.stringValue = isDeleting ? "选择要删除的卡片，确认后才会删除" : Self.browseHint
+        subtitle.stringValue = isDeleting ? "选择要删除的卡片，确认后才会删除" : browseHint
         stripView.setDeletionState(isActive: isDeleting, selectedIDs: selectionState.selectedIDs)
     }
 
@@ -1123,6 +1138,10 @@ final class ClipboardCardView: NSView {
     private func performCopyAndClose() {
         // 防重入：动画播放期间忽略再次触发（也避免重复复制）。
         guard !isCopying else { return }
+        if item.kind == .image && store.image(for: item) == nil {
+            ClipboardDockFeedback.show(message: "找不到原图，已保留当前剪贴板", tone: .info, anchor: feedbackAnchor)
+            return
+        }
         isCopying = true
         store.restore(item)   // 复制是瞬时的；下面的转圈→对号仅作反馈动效。
         dockWindow?.pasteRequested = true   // 标记为「真·选中」，Dock 收起后按需回填输入框。

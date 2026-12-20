@@ -1086,7 +1086,7 @@ final class FeaturesSectionView: NSView {
     private let debugSwitch = NSSwitch(frame: .zero)
     private let translationCard = SettingsCard()
     private let keyCard = SettingsCard()
-    private let keyWarning = SettingRow.label("未填 API Key，区域翻译暂不可用", font: Design.Font.secondary, color: .systemOrange)
+    private let keyWarning = SettingRow.label("使用 DeepSeek 翻译需填写 API Key", font: Design.Font.secondary, color: .systemOrange)
     private let settings: AppSettings
     private let onSave: () -> Void
 
@@ -1179,6 +1179,7 @@ final class FeaturesSectionView: NSView {
     }
 
     private func refreshKeyField(prefill: Bool = false) {
+        guard settings.translationEngine.needsAPIKey else { return }
         let stored = settings.deepSeekAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
         if prefill {
             apiKey.stringValue = stored
@@ -1196,15 +1197,18 @@ final class FeaturesSectionView: NSView {
     }
 
     private func refreshKeyWarning() {
-        let needsKey = settings.translationEngine.needsAPIKey
+        guard settings.translationEngine.needsAPIKey else {
+            keyWarning.isHidden = true
+            return
+        }
         let empty = settings.deepSeekAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        guard needsKey, empty else {
+        guard empty else {
             keyWarning.isHidden = true
             return
         }
         keyWarning.stringValue = settings.hasStoredDeepSeekAPIKey
             ? "已保存的 Key 这次读不到（可能钥匙串未解锁），留空保存不会删除它"
-            : "未填 API Key，区域翻译暂不可用"
+            : "使用 DeepSeek 翻译需填写 API Key"
         keyWarning.isHidden = false
     }
 
@@ -1240,12 +1244,14 @@ final class FeaturesSectionView: NSView {
     }
 
     @objc private func save() {
-        let typedKey = apiKey.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        let keepsStoredKey = typedKey.isEmpty && settings.hasStoredDeepSeekAPIKey
-        if typedKey.isEmpty {
-            TranslationDebugLog.log("设置保存：API Key 字段为空，保留已存 Key 不覆盖")
-        } else {
-            settings.deepSeekAPIKey = typedKey
+        var keepsStoredKey = false
+        if settings.translationEngine.needsAPIKey {
+            let typedKey = apiKey.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            if typedKey.isEmpty {
+                keepsStoredKey = settings.hasStoredDeepSeekAPIKey
+            } else {
+                settings.deepSeekAPIKey = typedKey
+            }
         }
         settings.translationTargetLanguage = targetLanguage.titleOfSelectedItem ?? "中文（简体）"
         settings.translationDebugLogEnabled = debugSwitch.state == .on

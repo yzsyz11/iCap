@@ -444,7 +444,7 @@ final class CaptureService {
             ?? NSScreen.main
             ?? NSScreen.screens.first
             ?? {
-                fatalError("Intent Capture requires at least one display")
+                fatalError("iCap requires at least one display")
             }()
     }
 }

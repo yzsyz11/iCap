@@ -7,6 +7,10 @@ private enum SelectionTestFailure: Error {
 @main
 struct ClipboardDockSelectionTests {
     static func main() throws {
+        let restore = ClipboardDockSelectionState.restoredIndex
+        try expect(restore(1, ["a", "b"], ["x", "a", "b"]) == 2, "新增记录不能改变焦点条目")
+        try expect(restore(1, ["a", "b"], ["a"]) == nil, "条目消失后不能误选其他记录")
+        try expect(restore(nil, [], ["a"]) == nil, "未选择时不能自动选中")
         try inactiveStateIgnoresSelectionChanges()
         try selectionStateTracksExplicitChoices()
         try batchDeleteRemovesOnlyRequestedItems()

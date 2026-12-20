@@ -170,7 +170,7 @@ final class AppSettings {
 
     // MARK: - 区域翻译
 
-    /// 翻译引擎：`deepseek`（在线，需 key）/ `apple`（原生，macOS 15+，即将支持）。默认 DeepSeek。
+    /// 翻译引擎：`deepseek`（在线，需 key）/ `apple`（原生，macOS 15+，需相应语言包）。默认 DeepSeek。
     var translationEngine: TranslationEngine {
         get { TranslationEngine(rawValue: defaults.string(forKey: "translationEngine") ?? "") ?? .deepseek }
         set { defaults.set(newValue.rawValue, forKey: "translationEngine") }

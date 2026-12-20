@@ -87,15 +87,13 @@ struct StreamingLinesParser {
         var searchStart = raw.startIndex
         while let keyRange = raw.range(of: "\"lines\"", range: searchStart..<raw.endIndex) {
             var index = keyRange.upperBound
-            while index < raw.endIndex, raw[index] == " " || raw[index] == "\t" || raw[index] == "\n" {
-                index = raw.index(after: index)
+            while index < raw.endIndex && raw[index].isWhitespace { index = raw.index(after: index) }
+            guard index < raw.endIndex, raw[index] == ":" else {
+                searchStart = keyRange.upperBound
+                continue
             }
-            if index < raw.endIndex, raw[index] == ":" {
-                index = raw.index(after: index)
-                while index < raw.endIndex, raw[index] == " " || raw[index] == "\t" || raw[index] == "\n" {
-                    index = raw.index(after: index)
-                }
-            }
+            index = raw.index(after: index)
+            while index < raw.endIndex && raw[index].isWhitespace { index = raw.index(after: index) }
             if index < raw.endIndex, raw[index] == "[" { return index }
             searchStart = keyRange.upperBound
         }

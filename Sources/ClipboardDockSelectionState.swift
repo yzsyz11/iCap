@@ -4,6 +4,11 @@ struct ClipboardDockSelectionState {
     private(set) var isActive = false
     private(set) var selectedIDs: Set<String> = []
 
+    static func restoredIndex(_ index: Int?, before: [String], after: [String]) -> Int? {
+        guard let index, before.indices.contains(index) else { return nil }
+        return after.firstIndex(of: before[index])
+    }
+
     mutating func enter() {
         isActive = true
         selectedIDs.removeAll()

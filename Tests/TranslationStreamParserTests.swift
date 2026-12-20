@@ -12,6 +12,12 @@ struct TranslationStreamParserTests {
         try testSSEPayload()
         try testContentDelta()
         try testIncrementalLines()
+        var parser = StreamingLinesParser()
+        _ = parser.append("{\"lines\"\r")
+        guard parser.append("\n: \r\n[\"译文\"]}") == ["译文"],
+              StreamingLinesParser.extractCompletedLines(from: #"{"lines" ["错误"]}"#).isEmpty else {
+            throw TestFailure.assertion("跨段换行应可解析，缺失冒号时不能输出译文")
+        }
         try testEscapes()
         try testIgnoresIncompleteTail()
         print("translation stream parser tests passed.")
